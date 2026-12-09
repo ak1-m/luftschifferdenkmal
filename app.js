@@ -17,7 +17,7 @@ const FALLBACK = ['105600','110408','111252','111340','111430','111929','112027'
 // Nur ein Modell: Luftschifferdenkmal (Zenodo 10381004), Geometrie unverändert
 const RJ = { rooms:[{ name:'Luftschifferdenkmal', time:'', url:'models/luftschifferdenkmal.glb', mobile:'models/luftschifferdenkmal-mobil.glb',
   credit:{ title:'Luftschifferdenkmal', artist:'Victor Seifert', author:'vimune', source:'https://zenodo.org/records/10381004', license:'CC BY-SA 2.5',
-    licenseUrl:'https://creativecommons.org/licenses/by-sa/2.5/', changes:'Teile zusammengefügt und komprimiert, auf Handys mit 25 % der Flächen' } }] };
+    licenseUrl:'https://creativecommons.org/licenses/by-sa/2.5/', changes:'A400M-3D-Modell: FGUK/FGMEMBERS (GPL-2.0), 1:1-Maßstab' } }] };
 const ROOMS = (RJ?.rooms || FALLBACK).map((r, i) => ({ i, url:r.url, lod:r.lod || null, name:r.name, time:r.time, floor:r.floor || null, conf:r.conf || null, extern:!!r.extern, mobile:r.mobile || null, credit:r.credit || null }));
 const HAS_BUILDING = ROOMS.some(r => r.lod);
 if (HAS_BUILDING) ROOMS.push({ i:ROOMS.length, building:true, name:'Gebäude', time:'', floor:null });
@@ -151,8 +151,8 @@ const SECTIONS = [
   ]},
   { title:'Kamera und Schnitt', rows:[
     { k:'orbitSpeed', label:'Orbit-Tempo', type:'range', min:0.1, max:4, step:0.05, def:1, fmt:mul },
-    { k:'camEl', label:'Kamerahöhe außen', type:'range', min:5, max:85, step:1, def:16, fmt:v => `${v}°`, on:'view', live:false },
-    { k:'camDist', label:'Abstand außen', type:'range', min:0.4, max:2.5, step:0.01, def:1, fmt:mul, on:'view', live:false },
+    { k:'camEl', label:'Kamerahöhe außen', type:'range', min:5, max:85, step:1, def:10, fmt:v => `${v}°`, on:'view', live:false },
+    { k:'camDist', label:'Abstand außen', type:'range', min:0.4, max:2.5, step:0.01, def:0.9, fmt:mul, on:'view', live:false },
     { k:'fovOut', label:'Brennweite außen', type:'range', min:15, max:90, step:1, def:50, fmt:v => `${v}° Bildwinkel`, on:'view', live:false },
     { k:'fovIn', label:'Brennweite innen', type:'range', min:40, max:120, step:1, def:75, fmt:v => `${v}° Bildwinkel`, on:'view', live:false },
     { k:'shake', label:'Kamera schwankt', type:'range', min:0, max:1, step:0.01, def:0, fmt:pct },
@@ -679,7 +679,7 @@ function startBuild() { if (P.buildOnLoad || arguments[0]) build = { t0:performa
 /* =====================================================================
    Kamera
    ===================================================================== */
-const ship=createShip(scene,pcMaterial);
+const ship=createShip(scene,pcMaterial,() => { if (S.view === 'out') refitOutside(); });
 function zepPose() {
   // Blick von der geöffneten Heckrampe des A400M hinunter auf das Denkmal
   const pos=ship.anchor('heckrampe',new THREE.Vector3());
@@ -750,9 +750,9 @@ function outPose(aspect=camera.aspect,full=false,entry=false){
     lower=Math.max(lower,y*down+r*Math.abs(c+s/frame.ky));
   }
   const center=cur.center.clone(); center.y=(upper-lower)/(up-down);
-  const min=fitDistance(frame,center.y,el),d=min*Math.max(1,P.camDist);
+  const min=fitDistance(frame,center.y,el),d=min*Math.max(0.65,P.camDist);
   if(!full)outerFrame={...frame,center};
-  return {center,d,el,shake:frame.shake,fov:P.fovOut,pos:center.clone().add(dirFrom(.18,el).multiplyScalar(d)),target:center,min:Math.min(min*.12,12),max:d*4};
+  return {center,d,el,shake:frame.shake,fov:P.fovOut,pos:center.clone().add(dirFrom(.38,el).multiplyScalar(d)),target:center,min:Math.min(min*.1,10),max:d*4};
 }
 let shiftX=0,shiftY=0;
 function shiftFrame(x=0,y=0){
@@ -1463,7 +1463,7 @@ const overlay=infoOverlay(ship,camera,canvas,{
     const target=ship.anchor(part,new THREE.Vector3());
     // von der Seite des Teils schauen, untere Teile leicht von unten; Teil links (mobil: oben), Text daneben
     const a=ship.anchors[part], tall=innerWidth<=760, k=ship.meterUnit||1;
-    const dist=(part==='seil'?(tall?26:18):(tall?34:24))*k;
+    const dist=(tall?30:22)*k;
     const dir=new THREE.Vector3(-.22,a.y<-1?-.15:.35,a.z<0?-1:1).applyQuaternion(ship.root.quaternion).normalize();
     const pos=target.clone().addScaledVector(dir,dist);
     const right=new THREE.Vector3(0,1,0).cross(dir).normalize(), up=dir.clone().cross(right);
