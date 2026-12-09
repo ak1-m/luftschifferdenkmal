@@ -1,4 +1,4 @@
-import {createAircraft as createShip,infoOverlay} from './a400m.js';
+import {createAircraft as createShip,infoOverlay} from './a400m.js?v=3';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -679,7 +679,7 @@ function startBuild() { if (P.buildOnLoad || arguments[0]) build = { t0:performa
 /* =====================================================================
    Kamera
    ===================================================================== */
-const ship=createShip(scene,pcMaterial,() => { if (S.view === 'out') refitOutside(); });
+const ship=createShip(scene,pcMaterial,renderer,() => { if (S.view === 'out') refitOutside(); });
 function zepPose() {
   // Blick von der geöffneten Heckrampe des A400M hinunter auf das Denkmal
   const pos=ship.anchor('heckrampe',new THREE.Vector3());

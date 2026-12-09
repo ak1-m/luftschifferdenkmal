@@ -1,16 +1,165 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
-import { INFO } from './info.js';
+import { INFO } from './info.js?v=3';
 
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const clamp = T.MathUtils.clamp;
 
 // Reale Bezugsmaße (Meter): Denkmal Victor Seifert ≈ 3,8 m, Airbus A400M Atlas ≈ 45,1 m × 42,4 m × 14,7 m
 export const MONUMENT_HEIGHT_M = 3.8;
-const RAMP_OVER_MONUMENT_X = 10.6; // Öffnung der Heckrampe über dem Denkmal
+const RAMP_OVER_MONUMENT_X = 10.6;
 
-export function createAircraft(scene, pointStyle, onReady) {
+// Hochauflösende prozedurale Flugzeug-Außenhaut (Alu-/Verbundbleche, Nietenreihen, subtile Verwitterung)
+function createAircraftSkinMaps() {
+  const size = 1024;
+  const colCv = document.createElement('canvas');
+  const bumpCv = document.createElement('canvas');
+  const roughCv = document.createElement('canvas');
+  colCv.width = bumpCv.width = roughCv.width = size;
+  colCv.height = bumpCv.height = roughCv.height = size;
+
+  const cCtx = colCv.getContext('2d');
+  const bCtx = bumpCv.getContext('2d');
+  const rCtx = roughCv.getContext('2d');
+
+  cCtx.fillStyle = '#e4e8eb';
+  cCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#9e9e9e';
+  rCtx.fillRect(0, 0, size, size);
+
+  let seed = 5401;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Blechfelder mit minimal unterschiedlicher Mattierung & Tönung
+  const cols = 4, rows = 8;
+  const pw = size / cols, ph = size / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const shade = Math.round(220 + (rand() - 0.5) * 18);
+      cCtx.fillStyle = `rgb(${shade - 2},${shade},${shade + 3})`;
+      cCtx.fillRect(c * pw, r * ph, pw, ph);
+
+      const rough = Math.round(145 + (rand() - 0.5) * 34);
+      rCtx.fillStyle = `rgb(${rough},${rough},${rough})`;
+      rCtx.fillRect(c * pw, r * ph, pw, ph);
+    }
+  }
+
+  // Subtile Luftstrom-/Witterungsschlieren entlang der Flugrichtung
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * size, y = rand() * size;
+    const len = 35 + rand() * 140, h = 1 + rand() * 3;
+    const dark = rand() > 0.35;
+    cCtx.fillStyle = dark ? `rgba(38,44,48,${(0.015 + rand() * 0.03).toFixed(3)})` : `rgba(255,255,255,${(0.015 + rand() * 0.025).toFixed(3)})`;
+    cCtx.fillRect(x, y, len, h);
+    rCtx.fillStyle = dark ? `rgba(215,215,215,${(0.05 + rand() * 0.08).toFixed(3)})` : `rgba(110,110,110,0.05)`;
+    rCtx.fillRect(x, y, len, h);
+  }
+
+  // Feine Panel-Fugen & Nietenreihen
+  cCtx.strokeStyle = 'rgba(28,34,38,0.22)';
+  cCtx.lineWidth = 1.5;
+  bCtx.strokeStyle = 'rgba(30,30,30,0.75)';
+  bCtx.lineWidth = 1.6;
+  rCtx.strokeStyle = 'rgba(235,235,235,0.6)';
+  rCtx.lineWidth = 2;
+
+  for (let c = 0; c <= cols; c++) {
+    const x = c * pw;
+    cCtx.beginPath(); cCtx.moveTo(x, 0); cCtx.lineTo(x, size); cCtx.stroke();
+    bCtx.beginPath(); bCtx.moveTo(x, 0); bCtx.lineTo(x, size); bCtx.stroke();
+    rCtx.beginPath(); rCtx.moveTo(x, 0); rCtx.lineTo(x, size); rCtx.stroke();
+  }
+  for (let r = 0; r <= rows; r++) {
+    const y = r * ph;
+    cCtx.beginPath(); cCtx.moveTo(0, y); cCtx.lineTo(size, y); cCtx.stroke();
+    bCtx.beginPath(); bCtx.moveTo(0, y); bCtx.lineTo(size, y); bCtx.stroke();
+    rCtx.beginPath(); rCtx.moveTo(0, y); rCtx.lineTo(size, y); rCtx.stroke();
+  }
+
+  // Nietenpunkte entlang der Fugen
+  cCtx.fillStyle = 'rgba(25,30,35,0.20)';
+  bCtx.fillStyle = 'rgba(205,205,205,0.55)';
+  for (let r = 0; r < rows; r++) {
+    const y1 = r * ph + 6, y2 = (r + 1) * ph - 6;
+    for (let x = 8; x < size; x += 14) {
+      cCtx.fillRect(x, y1, 2, 2); cCtx.fillRect(x, y2, 2, 2);
+      bCtx.fillRect(x, y1, 2, 2); bCtx.fillRect(x, y2, 2, 2);
+    }
+  }
+
+  // Feines Oberflächenkorn
+  for (let i = 0; i < 14000; i++) {
+    const v = rand() > 0.5 ? 255 : 20;
+    cCtx.fillStyle = `rgba(${v},${v},${v},0.025)`;
+    cCtx.fillRect(rand() * size, rand() * size, 2, 2);
+  }
+
+  const wrap = (cv, srgb) => {
+    const tex = new T.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.anisotropy = 8;
+    if (srgb) tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  };
+  return {
+    map: wrap(colCv, true),
+    bumpMap: wrap(bumpCv, false),
+    roughnessMap: wrap(roughCv, false),
+  };
+}
+
+// Subtile Low-Visibility Bundeswehr-Luftwaffe-Markierung (Eisernes Kreuz + 54+01)
+function createLuftwaffeMarkingTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 160;
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, 512, 160);
+
+  // Dezentes taktisches Dunkelgrau (wie reale Bundeswehr-A400M aus Wunstorf)
+  ctx.fillStyle = 'rgba(34, 40, 44, 0.78)';
+  ctx.strokeStyle = 'rgba(34, 40, 44, 0.82)';
+  ctx.font = '700 58px Helvetica, Arial, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('54', 32, 82);
+
+  // Eisernes Kreuz (Low-Vis)
+  const cx = 190, cy = 80, s = 38;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.34, -s); ctx.lineTo(s * 0.34, -s);
+  ctx.quadraticCurveTo(s * 0.16, -s * 0.16, s, -s * 0.34);
+  ctx.lineTo(s, s * 0.34);
+  ctx.quadraticCurveTo(s * 0.16, s * 0.16, s * 0.34, s);
+  ctx.lineTo(-s * 0.34, s);
+  ctx.quadraticCurveTo(-s * 0.16, s * 0.16, -s, s * 0.34);
+  ctx.lineTo(-s, -s * 0.34);
+  ctx.quadraticCurveTo(-s * 0.16, -s * 0.16, -s * 0.34, -s);
+  ctx.closePath();
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(210, 218, 224, 0.32)';
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = 'rgba(34, 40, 44, 0.78)';
+  ctx.fillText('01', 256, 82);
+
+  const tex = new T.CanvasTexture(cv);
+  tex.colorSpace = T.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+export function createAircraft(scene, pointStyle, renderer, onReady) {
   const root = new T.Group();
   const modelWrap = new T.Group();
   const hits = new T.Group();
@@ -27,7 +176,7 @@ export function createAircraft(scene, pointStyle, onReady) {
     triebwerk: vec(-9.4, 0.5, 6.9),
     'leitwerk-oben': vec(18.5, 7.6, 1.0),
     'rumpf-hinten': vec(13.5, 0.8, 2.3),
-    heckrampe: vec(11.6, -2.2, 0.0),
+    heckrampe: vec(11.4, -1.9, 0.0),
   };
 
   scene.add(root);
@@ -38,17 +187,25 @@ export function createAircraft(scene, pointStyle, onReady) {
   hits.visible = false;
   groundRef.visible = false;
 
-  // Saubere 3-Punkt-Beleuchtung (wirkt nur auf die PBR-Materialien des A400M, lässt den unbeleuchteten Denkmal-Scan unberührt)
-  const hemi = new T.HemisphereLight(0xdce8f5, 0x3b444d, 1.35);
-  const keyLight = new T.DirectionalLight(0xfff7eb, 2.2);
-  keyLight.position.set(-45, 75, 55);
-  const fillLight = new T.DirectionalLight(0x9ec0e6, 0.95);
-  fillLight.position.set(55, 20, -45);
-  const rimLight = new T.DirectionalLight(0xdbe8f5, 0.75);
-  rimLight.position.set(15, -35, 20);
+  // Realistische IBL-Umgebungsreflexionen + 3-Punkt-Sonnenlicht (wirkt nur auf PBR-A400M, nie auf Denkmal-MeshBasicMaterial)
+  if (renderer) {
+    const pmrem = new T.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmrem.dispose();
+  }
+  const hemi = new T.HemisphereLight(0xe4effa, 0x39434d, 1.15);
+  const keyLight = new T.DirectionalLight(0xfff6e8, 2.35);
+  keyLight.position.set(-48, 78, 56);
+  const fillLight = new T.DirectionalLight(0x9ec4e8, 0.9);
+  fillLight.position.set(55, 18, -48);
+  const rimLight = new T.DirectionalLight(0xdce8f4, 0.7);
+  rimLight.position.set(12, -32, 18);
   scene.add(hemi, keyLight, fillLight, rimLight);
 
-  // Unsichtbare Klick-/Hover-Hitboxen pro Flugzeugteil (für präzise Info-Hotspots am detaillierten GLB)
+  const skinMaps = createAircraftSkinMaps();
+
+  // Unsichtbare Klick-/Hover-Hitboxen pro Flugzeugteil
   function target(part, x, y, z, a, b, c) {
     const m = new T.Mesh(new T.SphereGeometry(1, 10, 8));
     m.position.set(x, y, z);
@@ -86,10 +243,10 @@ export function createAircraft(scene, pointStyle, onReady) {
     uSpan: { value: 48 },
   });
 
-  // Detailliertes 3D-Modell (models/a400m.glb, FGUK/FGMEMBERS GPL-2.0) laden
+  // Detailliertes 3D-Modell (models/a400m.glb?v=3, FGUK/FGMEMBERS GPL-2.0) laden
   const gltfLoader = new GLTFLoader();
   gltfLoader.load(
-    'models/a400m.glb',
+    'models/a400m.glb?v=3',
     gltf => {
       const sc = gltf.scene;
       modelWrap.add(sc);
@@ -101,14 +258,53 @@ export function createAircraft(scene, pointStyle, onReady) {
           props.push({ node: o, spin: spinDirs[o.name] });
         }
         if (o.isMesh && o.material) {
-          // Material für saubere Highlight-Färbung klonen & Side sichern
-          o.material = o.material.clone();
-          o.material.side = T.DoubleSide;
-          o.userData.origEmissive = o.material.emissive ? o.material.emissive.clone() : new T.Color(0);
+          const m = o.material.clone();
+          m.side = T.DoubleSide;
+          const mName = m.name || '';
+          if (mName.startsWith('skin_')) {
+            m.map = skinMaps.map;
+            m.bumpMap = skinMaps.bumpMap;
+            m.bumpScale = 0.035;
+            m.roughnessMap = skinMaps.roughnessMap;
+            m.roughness = 0.72;
+            m.metalness = 0.22;
+            m.envMapIntensity = 0.85;
+          } else if (mName.startsWith('glass_')) {
+            m.roughness = 0.06;
+            m.metalness = 0.25;
+            m.envMapIntensity = 1.9;
+          } else if (mName.startsWith('metal_')) {
+            m.roughness = 0.36;
+            m.metalness = 0.58;
+            m.envMapIntensity = 1.25;
+          } else {
+            m.envMapIntensity = 0.7;
+          }
+          m.needsUpdate = true;
+          o.material = m;
+          o.userData.origEmissive = m.emissive ? m.emissive.clone() : new T.Color(0);
           o.userData.part = classifyPart(o);
           picks.push(o);
         }
       });
+
+      // Dezente Bundeswehr-Markierungen (54+01 + Eisernes Kreuz) seitlich am Rumpf
+      const markTex = createLuftwaffeMarkingTexture();
+      const markMat = new T.MeshStandardMaterial({
+        map: markTex,
+        transparent: true,
+        roughness: 0.75,
+        metalness: 0.1,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      for (const side of [-1, 1]) {
+        const decal = new T.Mesh(new T.PlaneGeometry(4.4, 1.38), markMat);
+        decal.position.set(4.8, 0.32, side * 2.86);
+        decal.rotation.y = side > 0 ? 0 : Math.PI;
+        modelWrap.add(decal);
+      }
 
       buildPointCloud(sc);
       loaded = true;
@@ -186,8 +382,8 @@ export function createAircraft(scene, pointStyle, onReady) {
     const cx = (box.min.x + box.max.x) / 2;
     const cz = (box.min.z + box.max.z) / 2;
     const y = box.min.y + 0.02;
-    const hx = 60 * k; // 120 m Nordteil Mierendorffplatz
-    const hz = 40 * k; // 80 m Breite
+    const hx = 60 * k;
+    const hz = 40 * k;
     const lineMat = new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.14 });
     const faintMat = new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.06 });
 
@@ -211,7 +407,6 @@ export function createAircraft(scene, pointStyle, onReady) {
   }
 
   let active = null;
-  // Standardhöhe 14 m (Bauch ~11 m, ~7 m Luft über dem 3,8 m-Denkmal): echte 1:1-Größe, Denkmal bleibt klar sichtbar!
   let altitudeM = 14;
   let lastBox = null;
   let monumentRings = [];
@@ -222,7 +417,6 @@ export function createAircraft(scene, pointStyle, onReady) {
     const center = lastBox.getCenter(vec());
     const k = meterUnit;
 
-    // A400M im exakten 1:1-Maßstab über dem Denkmal (offene Heckrampe über der Figur, kein Seil!)
     root.scale.setScalar(k);
     root.position.set(
       center.x - RAMP_OVER_MONUMENT_X * k,
@@ -232,7 +426,6 @@ export function createAircraft(scene, pointStyle, onReady) {
     root.visible = true;
     root.updateMatrixWorld(true);
 
-    // Hüllringe für Gesamt-Kamera (Denkmal + 1:1 A400M)
     rings.length = 0;
     for (const pair of monumentRings) rings.push(pair);
 
