@@ -140,8 +140,15 @@ export function createAircraft(scene, pointStyle) {
       }
     }
     const stride = radialSegs + 1;
+    const isRearBay = part === 'rumpf-hinten';
     for (let r = 0; r < rings - 1; r++) {
+      const stationIdx = iStart + r;
       for (let j = 0; j < radialSegs; j++) {
+        // Offene Heckrampe: Unterseite zwischen Station 10 und 12 aussparen, damit der Blick frei nach unten fällt
+        if (isRearBay && stationIdx >= 10 && stationIdx <= 11) {
+          const thetaMid = ((j + 0.5) / radialSegs) * Math.PI * 2;
+          if (Math.cos(thetaMid) < -0.45) continue;
+        }
         const a = r * stride + j;
         const b = (r + 1) * stride + j;
         const c = (r + 1) * stride + j + 1;
@@ -159,8 +166,8 @@ export function createAircraft(scene, pointStyle) {
     anchors[part] = vec(mid[0], mid[4], mid[1] + 0.2);
   }
 
-  const hullColor = 0x79848b;
-  const hullShade = 0x727d84;
+  const hullColor = 0x94a1a9;
+  const hullShade = 0x8b98a0;
   fuselageSection('bug', 0, 5, hullColor);
   fuselageSection('rumpf-vorn', 5, 8, hullColor);
   fuselageSection('rumpf-mitte', 8, 10, hullShade);
@@ -197,19 +204,23 @@ export function createAircraft(scene, pointStyle) {
   // -------------------------------------------------------------------
   // 2. OFFENE HECKRAMPE & LADERAUM-EINBLICK (x = +9,2 .. +14,6)
   // -------------------------------------------------------------------
-  // Dunkler Laderaum-Ausschnitt im Heckbauch
-  mesh('heckrampe', new T.BoxGeometry(5.6, 2.6, 3.3), 0x161b1f, 11.4, -0.55, 0, { noBake: true });
-  // Warmes Sprunglicht (Amber/Rot) an der Laderaumdecke für Tiefenwirkung aus der Heckrampe
-  mesh('heckrampe', new T.BoxGeometry(3.2, 0.14, 0.42), 0xd98a3c, 11.2, 0.65, 0, { noBake: true });
+  // Dunkle Laderaum-Seitenwände & Decke (Boden/Heck offen für freien Blick nach unten!)
+  mesh('heckrampe', new T.BoxGeometry(5.2, 0.25, 3.3), 0x1b2227, 11.4, 0.72, 0, { noBake: true });
+  for (const s of [-1, 1]) {
+    mesh('heckrampe', new T.BoxGeometry(5.2, 2.3, 0.16), 0x1a2025, 11.4, -0.45, s * 1.62, { noBake: true });
+  }
+  // Warmes Sprunglicht (Amber) an der Laderaumdecke
+  mesh('heckrampe', new T.BoxGeometry(3.2, 0.14, 0.42), 0xe39642, 11.2, 0.56, 0, { noBake: true });
   // Abgesenkte Heckrampe (in Flug-Absprungstellung leicht nach unten geneigt)
-  const rampPlate = mesh('heckrampe', new T.BoxGeometry(4.4, 0.28, 3.35), 0x5d676e, 11.7, -2.42, 0, { textured: true });
+  const rampPlate = mesh('heckrampe', new T.BoxGeometry(4.4, 0.24, 3.35), 0x748088, 11.6, -2.35, 0, { textured: true });
   rampPlate.rotation.z = -0.22;
   // Seitliche Rampen-Hydraulikstreben
   for (const s of [-1, 1]) {
-    const strut = mesh('heckrampe', new T.BoxGeometry(0.16, 1.85, 0.16), 0x454e54, 12.1, -1.65, s * 1.62);
+    const strut = mesh('heckrampe', new T.BoxGeometry(0.16, 1.85, 0.16), 0x566168, 12.1, -1.58, s * 1.62);
     strut.rotation.z = 0.28;
   }
-  anchors.heckrampe = vec(12.2, -1.35, 0);
+  // Unverbauter Absprungpunkt an der offenen Rampenkante mit freiem Blick nach unten
+  anchors.heckrampe = vec(14.35, -2.25, 0);
   target('heckrampe', 11.8, -1.6, 0, 3.2, 2.2, 2.4);
 
   // -------------------------------------------------------------------
@@ -276,7 +287,7 @@ export function createAircraft(scene, pointStyle) {
     geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
-    mesh('fluegel', geo, 0x7c878e, 0, 0, 0, { textured: true, doubleSide: true });
+    mesh('fluegel', geo, 0x99a6ae, 0, 0, 0, { textured: true, doubleSide: true });
 
     // Flap-Track-Verkleidungen unter dem Flügel (charakteristisch)
     for (const [zf, xf, yf] of [[4.6, 1.3, 1.95], [9.5, 1.4, 1.72], [15.2, 1.5, 1.45]]) {
@@ -355,7 +366,7 @@ export function createAircraft(scene, pointStyle) {
   finShape.closePath();
   const vFinGeo = new T.ExtrudeGeometry(finShape, { depth: 0.56, bevelEnabled: false });
   vFinGeo.translate(0, 0, -0.28);
-  mesh('leitwerk-oben', vFinGeo, 0x768188, 0, 0, 0, { textured: true });
+  mesh('leitwerk-oben', vFinGeo, 0x8f9ca4, 0, 0, 0, { textured: true });
 
   // Höhenleitwerk ganz oben am T-Leitwerk (Spannweite 19,0 m => z = ±9,5 m)
   for (const side of [-1, 1]) {
@@ -367,7 +378,7 @@ export function createAircraft(scene, pointStyle) {
     hShape.closePath();
     const hGeo = new T.ExtrudeGeometry(hShape, { depth: 0.34, bevelEnabled: false });
     hGeo.rotateX(side > 0 ? Math.PI / 2 : -Math.PI / 2);
-    const hm = mesh('leitwerk-oben', hGeo, 0x828d94, 0, side > 0 ? 11.72 : 11.38, 0, { textured: true });
+    const hm = mesh('leitwerk-oben', hGeo, 0x9ca9b1, 0, side > 0 ? 11.72 : 11.38, 0, { textured: true });
     if (side < 0) hm.scale.z = 1;
   }
   // Obere T-Verkleidungs-Kugel (Bullet Fairing)

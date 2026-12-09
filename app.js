@@ -151,7 +151,7 @@ const SECTIONS = [
   ]},
   { title:'Kamera und Schnitt', rows:[
     { k:'orbitSpeed', label:'Orbit-Tempo', type:'range', min:0.1, max:4, step:0.05, def:1, fmt:mul },
-    { k:'camEl', label:'Kamerahöhe außen', type:'range', min:5, max:85, step:1, def:32, fmt:v => `${v}°`, on:'view', live:false },
+    { k:'camEl', label:'Kamerahöhe außen', type:'range', min:5, max:85, step:1, def:16, fmt:v => `${v}°`, on:'view', live:false },
     { k:'camDist', label:'Abstand außen', type:'range', min:0.4, max:2.5, step:0.01, def:1, fmt:mul, on:'view', live:false },
     { k:'fovOut', label:'Brennweite außen', type:'range', min:15, max:90, step:1, def:50, fmt:v => `${v}° Bildwinkel`, on:'view', live:false },
     { k:'fovIn', label:'Brennweite innen', type:'range', min:40, max:120, step:1, def:75, fmt:v => `${v}° Bildwinkel`, on:'view', live:false },
