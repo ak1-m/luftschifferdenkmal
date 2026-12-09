@@ -1,4 +1,4 @@
-import {createAircraft as createShip,infoOverlay} from './a400m.js?v=3';
+import {createAircraft as createShip,infoOverlay} from './a400m.js?v=4';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -455,7 +455,7 @@ scene.add(wisps);
 /* =====================================================================
    Zustand und Laden
    ===================================================================== */
-const S = { room:0, view:'out', render:fromLink ? 'points' : 'mesh', orbit:!reduced, tour:false };
+const S = { room:0, view:'out', render:fromLink ? 'points' : 'mesh', finish:'clean', orbit:!reduced, tour:false };
 const cache = new Map();
 let cur = null, tween = null, lastInput = -Infinity, segStart = 0, loadToken = 0, rec = null;
 let build = { t0:0, dur:1 };
@@ -476,13 +476,84 @@ function shrinkTexture(map) {
   map.needsUpdate = true;
 }
 const isPatch = o => { for (let p = o; p; p = p.parent) if (/ergaenzt/.test(p.name)) return true; return false; };
+function makeCleanTexture(map) {
+  const img = map?.image;
+  if (!img) return null;
+  const f = Math.min(1, 1024 / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * f)), h = Math.max(1, Math.round(img.height * f));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const im = ctx.getImageData(0, 0, w, h), d = im.data;
+  // Entfernt Rostgrün, Patina und Moosflecken vollständig und behält nur feine skulpturale Tiefe (AO)
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+    // Sanfte Kompression in hellen, gleichmäßigen Bereich (0.76 .. 1.0) für einen sauberen modernen Guss-Look
+    const clean = Math.round((0.76 + 0.24 * Math.pow(THREE.MathUtils.clamp(lum * 1.18, 0, 1), 0.72)) * 255);
+    d[i] = clean; d[i + 1] = clean; d[i + 2] = Math.min(255, clean + 2);
+  }
+  ctx.putImageData(im, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.flipY = map.flipY;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return tex;
+}
+function addCleanHeightColors(geo) {
+  const pos = geo.attributes.position;
+  if (!pos) return;
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const span = Math.max(1e-4, maxY - minY);
+  const col = new Float32Array(pos.count * 3);
+  const cBase = new THREE.Color(0x3a4047);   // Clean dunkler Architektursockel (statt Rasen/Moos)
+  const cPlinth = new THREE.Color(0x7c848d); // Heller Architekturbeton am Granitsockel
+  const cStatue = new THREE.Color(0xdce2e8); // Modernes satiniertes Hell-Silber/Aluminium für die Figur
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = (pos.getY(i) - minY) / span;
+    if (t < 0.14) tmp.copy(cBase);
+    else if (t < 0.24) tmp.copy(cBase).lerp(cPlinth, (t - 0.14) / 0.10);
+    else if (t < 0.37) tmp.copy(cPlinth);
+    else if (t < 0.44) tmp.copy(cPlinth).lerp(cStatue, (t - 0.37) / 0.07);
+    else tmp.copy(cStatue);
+    col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
 function prepMesh(o) {
   if (!o.isMesh) return;
   const m = o.material, map = m.map || null, patch = isPatch(o);
   if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); shrinkTexture(map); }
-  o.material = new THREE.MeshBasicMaterial({ map, color: map ? 0xffffff : (patch ? m.color.clone() : 0xbbbbbb), clippingPlanes:[clipPlane], side: patch ? THREE.DoubleSide : THREE.FrontSide });
+  if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+  const origMat = new THREE.MeshBasicMaterial({ map, color: map ? 0xffffff : (patch ? m.color.clone() : 0xbbbbbb), clippingPlanes:[clipPlane], side: patch ? THREE.DoubleSide : THREE.FrontSide });
+  addCleanHeightColors(o.geometry);
+  const cleanMap = makeCleanTexture(map);
+  const cleanMat = new THREE.MeshStandardMaterial({
+    map: cleanMap,
+    vertexColors: true,
+    roughness: 0.36,
+    metalness: 0.30,
+    envMapIntensity: 1.1,
+    clippingPlanes: [clipPlane],
+    side: THREE.DoubleSide,
+  });
+  o.userData.origMat = origMat;
+  o.userData.cleanMat = cleanMat;
+  o.material = S.finish === 'clean' ? cleanMat : origMat;
   o.userData.patch = patch;
   m.dispose();
+}
+function applyFinish() {
+  if (!cur) return;
+  cur.obj.traverse(o => {
+    if (!o.isMesh || !o.userData.cleanMat) return;
+    o.material = S.finish === 'clean' ? o.userData.cleanMat : o.userData.origMat;
+  });
 }
 const loadGLB = url => new Promise((res, rej) => loader.load(url, g => res(g.scene), undefined, rej));
 async function loadBuilding() {
@@ -903,6 +974,7 @@ function updateUI() {
   roomsNav.querySelectorAll('button').forEach(b => { const on = +b.dataset.i === S.room; b.classList.toggle('active', on); b.setAttribute('aria-current', on ? 'true' : 'false'); });
   document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === S.view));
   document.querySelectorAll('[data-alt]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.alt === ship.altitude));
+  document.querySelectorAll('[data-finish]').forEach(b => b.setAttribute('aria-pressed', b.dataset.finish === S.finish));
   document.querySelectorAll('[data-render]').forEach(b => b.setAttribute('aria-pressed', b.dataset.render === S.render));
   $('bOrbit').setAttribute('aria-pressed', S.orbit);
   $('bTour').setAttribute('aria-pressed', S.tour);
@@ -927,6 +999,12 @@ function setAltitude(meters) {
   if (S.view === 'out' || S.view === 'zep') applyView(true, true);
 }
 document.querySelectorAll('[data-alt]').forEach(b => b.onclick = () => { stopTour(); setAltitude(+b.dataset.alt); });
+document.querySelectorAll('[data-finish]').forEach(b => b.onclick = () => {
+  if (S.finish === b.dataset.finish) return;
+  S.finish = b.dataset.finish;
+  applyFinish();
+  updateUI();
+});
 document.querySelectorAll('[data-render]').forEach(b => b.onclick = () => setRender(b.dataset.render));
 $('bOrbit').onclick = () => { S.orbit = !S.orbit; if (!S.orbit) stopTour(); else lastInput = -Infinity; updateUI(); };
 $('bTour').onclick = () => S.tour ? stopTour() : startTour();
@@ -1462,7 +1540,7 @@ const overlay=infoOverlay(ship,camera,canvas,{
     if(first)savedInfoPose={shiftX,shiftY,pos:camera.position.clone(),target:currentLook(),fov:camera.fov,limits:[controls.minDistance,controls.maxDistance,controls.minPolarAngle,controls.maxPolarAngle]};
     const target=ship.anchor(part,new THREE.Vector3());
     // von der Seite des Teils schauen, untere Teile leicht von unten; Teil links (mobil: oben), Text daneben
-    const a=ship.anchors[part], tall=innerWidth<=760, k=ship.meterUnit||1;
+    const a=ship.anchors[part], tall=innerWidth<=760, k=ship.aircraftScale||ship.meterUnit||1;
     const dist=(tall?30:22)*k;
     const dir=new THREE.Vector3(-.22,a.y<-1?-.15:.35,a.z<0?-1:1).applyQuaternion(ship.root.quaternion).normalize();
     const pos=target.clone().addScaledVector(dir,dist);
